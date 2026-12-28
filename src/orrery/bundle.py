@@ -21,9 +21,12 @@ class GeneStore:
         self.var_names: list[str] = self.meta["var_names"]
         self.display_names: list[str] = self.meta["display_names"]
         self.nnz: list[int] = self.meta["nnz"]
+        self.expressing_cells: list[int] = self.meta.get("expressing_cells", self.nnz)
         self.pct_expressing: list[float] = self.meta["pct_expressing"]
         self.mean_expr: list[float] = self.meta["mean_expr"]
         self.normalization: str = self.meta["normalization"]
+        self.source_slot: str = str(self.meta.get("source_slot", "X"))
+        self.is_scaled: bool = bool(self.meta.get("is_scaled", False))
         self.indptr = np.load(genes_dir / "indptr.npy", mmap_mode="r", allow_pickle=False)
         self.indices = np.load(genes_dir / "indices.npy", mmap_mode="r", allow_pickle=False)
         self.data = np.load(genes_dir / "data.npy", mmap_mode="r", allow_pickle=False)
@@ -45,7 +48,8 @@ class GeneStore:
                         self._exact_to_idx.setdefault(name, i)
 
         # Pre-sorted by expression frequency for default empty-query suggestions
-        self._top_order = np.argsort(-np.asarray(self.nnz, dtype=np.int64)).tolist()
+        self._rank_counts: list[int] = self.nnz if self.is_scaled else self.expressing_cells
+        self._top_order = np.argsort(-np.asarray(self._rank_counts, dtype=np.int64), kind="stable").tolist()
 
     def resolve(self, gene: str) -> int | None:
         name = gene.strip()
@@ -76,9 +80,11 @@ class GeneStore:
         q = exact.lower()
         hits: list[tuple[int, int, int]] = []
         if not q:
-            for idx in self._top_order[:limit]:
-                if self.nnz[idx] > 0:
-                    hits.append((0, -self.nnz[idx], idx))
+            for idx in self._top_order:
+                if self._rank_counts[idx] > 0:
+                    hits.append((0, -self._rank_counts[idx], idx))
+                    if limit is not None and len(hits) >= limit:
+                        break
         else:
             for idx in range(self.n_genes):
                 dn = self.display_names[idx].lower()
@@ -91,7 +97,7 @@ class GeneStore:
                     rank = 3
                 else:
                     continue
-                hits.append((rank, -self.nnz[idx], idx))
+                hits.append((rank, -self._rank_counts[idx], idx))
             hits.sort()
             hits = hits[:limit]
         return [
@@ -99,9 +105,10 @@ class GeneStore:
                 "gene": self.var_names[i],
                 "display_name": self.display_names[i],
                 "measured_cells": self.n_obs,
-                "expressing_cells": int(self.nnz[i]),
-                "pct_expressing": float(self.pct_expressing[i]),
+                "expressing_cells": None if self.is_scaled else int(self.expressing_cells[i]),
+                "pct_expressing": None if self.is_scaled else float(self.pct_expressing[i]),
                 "mean_expr": float(self.mean_expr[i]),
+                "is_scaled": self.is_scaled,
             }
             for _, _, i in hits
         ]

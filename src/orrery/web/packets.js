@@ -7,19 +7,21 @@ function motion(samples,n,z,weighted=false){
  // Never rely on the platform’s implicit fill when an ImageData buffer is
  // composited during a pan. WebKit can turn zero-alpha pixels white.
  for(let p=3;p<pix.length;p+=4)pix[p]=255; // opaque black, neutral under screen blending
- const mag=Math.min(1,Math.max(.14,.13*(256*(1<<z)/5200)**.95));
+ const sparseMag=1/(1+Math.pow(n/4000,.7));
+ const mag=Math.min(1,Math.max(.14,sparseMag,.13*(256*(1<<z)/5200)**.95));
+ const splat=z>6||n<=4096;
  for(let i=0;i<n;i++){
   let j=i*width,x=pos[j/2]>>>8,y=pos[j/2+1]>>>8,at=(y*256+x)*4;
-  const k=mag*src[j+7]/255*(weighted?Math.min(2,1+.1*(Math.log2(1+weights[3*i+2])-1)):1);
-  pix[at]+=k*src[j+4];pix[at+1]+=k*src[j+5];pix[at+2]+=k*src[j+6];pix[at+3]=255;
-  if(z>6&&x<255&&y<255){
-   for(let d=4;d<=1028;d+=1024){
-    pix[at+d]+=.28*k*src[j+4];pix[at+d+1]+=.28*k*src[j+5];pix[at+d+2]+=.28*k*src[j+6];pix[at+d+3]=255;
+  const k=Math.min(1,mag*src[j+7]/255*(weighted?Math.min(2,1+.1*(Math.log2(1+weights[3*i+2])-1)):1));
+  const inv=1-k,r=src[j+4],g=src[j+5],b=src[j+6];
+  pix[at]=pix[at]*inv+r*k;pix[at+1]=pix[at+1]*inv+g*k;pix[at+2]=pix[at+2]*inv+b*k;pix[at+3]=255;
+  if(splat&&x<255&&y<255){
+   const ks=k*(n<=4096?.55:.28),invs=1-ks;
+   for(const d of [4,1024,1028]){
+    pix[at+d]=pix[at+d]*invs+r*ks;pix[at+d+1]=pix[at+d+1]*invs+g*ks;pix[at+d+2]=pix[at+d+2]*invs+b*ks;pix[at+d+3]=255;
    }
   }
  }
- // Avoid clipping bright cores to featureless white in the motion preview.
- for(let j=0;j<pix.length;j+=4)if(pix[j]===255&&pix[j+1]===255&&pix[j+2]===255){pix[j]=217;pix[j+1]=238}
  return pix.buffer;
 }
 // One atomic response is a sequence of little-endian 12-byte headers and

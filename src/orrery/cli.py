@@ -46,6 +46,13 @@ def main() -> None:
 @click.option("--cache-dir", type=click.Path(path_type=Path), default=None, help="Directory for cached .orrery bundles.")
 @click.option("--workers", default=4, type=int, show_default=True, help="Tile worker threads.")
 @click.option("--name", default=None, help="Custom display title for the atlas.")
+@click.option(
+    "--gene-source",
+    type=click.Choice(["auto", "X", "raw"]),
+    default="auto",
+    show_default=True,
+    help="Expression matrix slot to index ('auto' prefers non-negative raw.X when X is scaled or subsetted).",
+)
 def cmd_launch(
     path: Path,
     host: str,
@@ -57,17 +64,18 @@ def cmd_launch(
     cache_dir: Path | None,
     workers: int,
     name: str | None,
+    gene_source: str,
 ) -> None:
     """Launch Orrery directly on any .h5ad file or prebuilt .orrery bundle."""
     target = path.resolve()
     if target.is_dir() and (target / "bundle.json").is_file():
         bundle_path = target
     else:
-        bundle_path = cache_path_for(target, cache_dir)
+        bundle_path = cache_path_for(target, cache_dir, gene_source=gene_source)
         if not (bundle_path / "bundle.json").is_file():
             click.echo(f"Building spatial bundle for {target.name} -> {bundle_path}")
             t0 = time.monotonic()
-            build_bundle(target, bundle_path, name=name, workers=workers)
+            build_bundle(target, bundle_path, name=name, gene_source=gene_source, workers=workers)
             click.echo(f"Built bundle in {time.monotonic() - t0:.2f}s")
         else:
             click.echo(f"Using cached bundle: {bundle_path}")
@@ -93,6 +101,13 @@ def cmd_launch(
 @click.option("--spaces", default=None, help="Comma-separated obsm high-D analysis space keys to include.")
 @click.option("--obs", default=None, help="Comma-separated obs columns to include.")
 @click.option("--gene-index/--no-gene-index", default=True, show_default=True, help="Index sparse gene expression matrix.")
+@click.option(
+    "--gene-source",
+    type=click.Choice(["auto", "X", "raw"]),
+    default="auto",
+    show_default=True,
+    help="Expression matrix slot to index ('auto' prefers non-negative raw.X when X is scaled or subsetted).",
+)
 @click.option("--faiss/--no-faiss", "use_faiss", default=False, show_default=True, help="Build FAISS IVF indexes for large spaces.")
 @click.option("--name", default=None, help="Display title for the atlas.")
 @click.option("--workers", default=4, type=int, show_default=True, help="Worker threads for wire packet pre-encoding.")
@@ -103,6 +118,7 @@ def cmd_build(
     spaces: str | None,
     obs: str | None,
     gene_index: bool,
+    gene_source: str,
     use_faiss: bool,
     name: str | None,
     workers: int,
@@ -117,6 +133,7 @@ def cmd_build(
         spaces=_split_csv(spaces),
         obs=_split_csv(obs),
         gene_index=gene_index,
+        gene_source=gene_source,
         build_faiss=use_faiss,
         workers=workers,
     )
@@ -183,4 +200,5 @@ def cmd_info(path: Path, as_json: bool) -> None:
     if data.get("default_color_by"):
         click.echo(f"  Default color:   {data['default_color_by']}")
     if data.get("genes_normalization"):
-        click.echo(f"  Expression:      {data['genes_normalization']}")
+        slot = f" ({data['genes_source_slot']})" if data.get("genes_source_slot") else ""
+        click.echo(f"  Expression:      {data['genes_normalization']}{slot}")

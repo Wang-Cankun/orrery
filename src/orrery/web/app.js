@@ -1,4 +1,4 @@
-import {StarMap} from './starmap.js?v=1';
+import {StarMap} from './starmap.js?v=2';
 import {icon,mount} from './icons.js?v=1';
 import {createResearch} from './research.js?v=1';
 import {layoutControls} from './layouts.js?v=1';
@@ -789,7 +789,7 @@ function jobSummary(kind,ans){
  if(kind==='blast')return `${ans.hits.length} neighbors · ${sig(ans.summary.mean_similarity)} mean cosine.`;
  if(kind==='compare')return `A (${fmt(ans.counts[0])}) vs B (${fmt(ans.counts[1])}) · JS ${sig(ans.js_divergence_bits)} bits.`;
  if(kind==='labels')return `${fmt(ans.assigned)} cells labeled.`;
- if(kind==='expression')return `${ans.name}: ${fmt(ans.expressing)} expressing cells.`;
+ if(kind==='expression')return ans.expressing!=null?`${ans.name}: ${fmt(ans.expressing)} expressing cells.`:`${ans.name} mapped (scaled values).`;
  return 'Ready.';
 }
 function refNow(){
@@ -875,7 +875,7 @@ function renderResult(entry){
  const {kind:name,result:a}=entry;let content='';
  if(['blast','annotation','labels'].includes(name)){research.display(entry);return}
  if(name==='markers'){
-  const show=(list,label)=>`<div class="between miniIntro"><span>${label}</span><span>Δ log₂ · FDR</span></div>`+list.slice(0,15).map(g=>`<button class="item marker" data-symbol="${esc(g.var_name||g.gene)}"><span class="copy"><strong>${esc(g.gene)}</strong><small>${pct(g.pct_a,1)} vs ${pct(g.pct_b,1)} expressing</small></span><span class="end">${g.log2fc>0?'+':''}${g.log2fc.toFixed(2)}<small>${Number(g.fdr).toExponential(1)}</small></span></button>`).join('');
+  const show=(list,label)=>`<div class="between miniIntro"><span>${label}</span><span>${a.is_scaled?'Δ mean':'Δ log₂'} · FDR</span></div>`+list.slice(0,15).map(g=>{const eff=a.is_scaled||g.log2fc==null?(g.mean_diff??(g.mean_a-g.mean_b)):g.log2fc;return `<button class="item marker" data-symbol="${esc(g.var_name||g.gene)}"><span class="copy"><strong>${esc(g.gene)}</strong><small>${a.is_scaled||g.pct_a==null?`mean ${Number(g.mean_a).toFixed(2)} vs ${Number(g.mean_b).toFixed(2)}`:`${pct(g.pct_a,1)} vs ${pct(g.pct_b,1)} expressing`}</small></span><span class="end">${eff>0?'+':''}${Number(eff).toFixed(2)}<small>${Number(g.fdr).toExponential(1)}</small></span></button>`}).join('');
   content=`<div class="caption">${esc(a.mode)} · ${fmt(a.n_genes_tested)} genes tested. Click any gene to color the map.</div>
    ${row('Selected cells',fmt(a.selected_rows))}${row('Comparison cells',fmt(a.other_rows))}
    ${show(a.markers,'Higher in selection')}${show(a.downregulated,'Lower in selection')}
@@ -917,8 +917,9 @@ async function geneMenu(){
   const list=el('geneList');list.innerHTML='<div class="doing"><i class="spinner"></i>Searching genes</div>';
   try{
    const ans=await api('genes',{...scope(),q:text});if(sid!==geneSeq||!current())return;
-   el('geneCoverage').textContent=`${fmt(ans.n_genes)} genes indexed across ${fmt(ans.covered_rows)} cells · ${ans.normalization}`;
-   list.innerHTML=`<div class="between miniIntro"><span>${text?'Matching genes':'Most widely expressed'}</span><span>Expressing</span></div>`+ans.results.map((g,i)=>`<div class="geneRow"><button class="item gene" data-gene="${i}"><span class="copy"><strong>${esc(g.display_name||g.gene)}</strong>${g.display_name&&g.display_name!==g.gene?`<small>${esc(g.gene)}</small>`:`<small>${fmt(g.expressing_cells)} cells</small>`}</span><span class="end">${Number(g.pct_expressing).toFixed(1)}%</span></button><button class="iconbtn" data-add="${i}" title="Add to gene set" aria-label="Add ${esc(g.display_name||g.gene)}">${icon('plus')}</button></div>`).join('');
+   el('geneCoverage').textContent=`${fmt(ans.n_genes)} genes indexed from ${ans.source_slot||'X'} across ${fmt(ans.covered_rows)} cells · ${ans.normalization}`;
+   const scaled=!!ans.is_scaled;
+   list.innerHTML=`<div class="between miniIntro"><span>${text?'Matching genes':scaled?'Indexed genes':'Most widely expressed'}</span><span>${scaled?'Mean':'Expressing'}</span></div>`+ans.results.map((g,i)=>`<div class="geneRow"><button class="item gene" data-gene="${i}"><span class="copy"><strong>${esc(g.display_name||g.gene)}</strong>${g.display_name&&g.display_name!==g.gene?`<small>${esc(g.gene)}</small>`:(scaled||g.expressing_cells==null?'':`<small>${fmt(g.expressing_cells)} cells</small>`)}</span><span class="end">${scaled||g.pct_expressing==null?Number(g.mean_expr).toFixed(2):`${Number(g.pct_expressing).toFixed(1)}%`}</span></button><button class="iconbtn" data-add="${i}" title="Add to gene set" aria-label="Add ${esc(g.display_name||g.gene)}">${icon('plus')}</button></div>`).join('');
    if(!ans.results.length)list.innerHTML='<div class="empty">No matching gene symbol or ID.</div>';
    list.querySelectorAll('[data-gene]').forEach(b=>b.onclick=()=>{const g=ans.results[+b.dataset.gene];plotGene([g.gene])});
    list.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const g=ans.results[+b.dataset.add];basket.add(g.display_name||g.gene);updateBasket()});

@@ -13,7 +13,7 @@ from .ingest import build_bundle, cache_path_for, inspect_source
 from .pyramid import Atlas
 from .server import create_app
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "__version__",
@@ -36,6 +36,7 @@ def build(
     spaces: list[str] | None = None,
     obs: list[str] | None = None,
     gene_index: bool = True,
+    gene_source: str = "auto",
     faiss: bool = False,
     workers: int = 4,
     overwrite: bool = True,
@@ -49,6 +50,7 @@ def build(
         spaces=spaces,
         obs=obs,
         gene_index=gene_index,
+        gene_source=gene_source,
         build_faiss=faiss,
         workers=workers,
         overwrite=overwrite,
@@ -100,6 +102,7 @@ def launch(
     cache_dir: str | Path | None = None,
     workers: int = 4,
     name: str | None = None,
+    gene_source: str = "auto",
 ) -> None:
     """Launch Orrery directly on an .h5ad path, .orrery bundle, or in-memory AnnData."""
     if isinstance(source, (str, Path)):
@@ -107,9 +110,9 @@ def launch(
         if p.is_dir() and (p / "bundle.json").is_file():
             bundle_path = p
         else:
-            bundle_path = cache_path_for(p, Path(cache_dir) if cache_dir else None)
+            bundle_path = cache_path_for(p, Path(cache_dir) if cache_dir else None, gene_source=gene_source)
             if not (bundle_path / "bundle.json").is_file():
-                build_bundle(p, bundle_path, name=name, workers=workers)
+                build_bundle(p, bundle_path, name=name, gene_source=gene_source, workers=workers)
         serve(
             bundle_path,
             host=host,
@@ -123,7 +126,7 @@ def launch(
         return
 
     with tempfile.TemporaryDirectory(prefix="orrery-mem-") as tmp:
-        bundle_path = build_bundle(source, Path(tmp) / "atlas.orrery", name=name, workers=workers)
+        bundle_path = build_bundle(source, Path(tmp) / "atlas.orrery", name=name, gene_source=gene_source, workers=workers)
         serve(
             bundle_path,
             host=host,

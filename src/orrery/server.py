@@ -23,7 +23,7 @@ from starlette.staticfiles import StaticFiles
 from . import analysis, copilot, facets, texture, wirepack, workflows
 from . import viewport as spatial
 from .bundle import Bundle
-from .pyramid import ZMAX, Atlas
+from .pyramid import LEAF, ZMAX, Atlas
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_WIRE = 244000
@@ -384,7 +384,22 @@ class ServerState:
 
         a = ctx[0]
         if fmt >= 5:
-            detail = a.point_map or (a.weights is None and min(t[0] for t in tiles) >= 5)
+            def _sparse_view() -> bool:
+                if a.weights is not None:
+                    return False
+                if a.point_map:
+                    return True
+                if isinstance(ctx[2], facets.Sparse) and len(ctx[2].rows) <= LEAF:
+                    return True
+                total = 0
+                for z, x, y in tiles:
+                    lo, hi = a.interval(z, x, y)
+                    total += hi - lo
+                    if total > LEAF:
+                        return False
+                return True
+
+            detail = _sparse_view() or (a.weights is None and min(t[0] for t in tiles) >= 5)
             if isinstance(ctx[2], facets.Sparse) and len(ctx[2].rows) <= MAX_WIRE and ctx[1] in a.columns and ctx[3] is None:
                 detail = True
             tiers = range(-1 if detail else 0, 4)
@@ -452,7 +467,8 @@ class ServerState:
                 "covered_rows": bundle.genes.n_obs,
                 "total_rows": bundle.rows,
                 "normalization": bundle.genes.normalization,
-                "source_slot": bundle.genes.meta.get("source_slot", "X"),
+                "source_slot": bundle.genes.source_slot,
+                "is_scaled": bundle.genes.is_scaled,
             }
         if name == "blast":
             rows = self.selection_rows(atlas, q)

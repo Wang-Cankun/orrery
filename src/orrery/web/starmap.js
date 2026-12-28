@@ -12,12 +12,11 @@ uniform vec3 tile;
 uniform vec4 params; // dpr, spacing in CSS pixels, point radius, layer opacity
 out vec3 tint;
 out float strength;
-out float point;
 void main(){
  vec2 clip=(pos*tile.z+tile.xy)/viewport;
  gl_Position=vec4(clip.x*2.-1.,1.-clip.y*2.,0.,1.);
  float energy=log2(1.+max(weight,1.));
- point=clamp(params.z*(2.15+.07*energy),2.0,18.0);
+ float point=clamp(params.z*(2.15+.07*energy),2.0,18.0);
  float factor=clamp(.075+.047*energy+.0085*energy*energy,.125,2.1);
  float cell=smoothstep(1.28,3.8,params.z);
  strength=mix(factor,.95,cell)*rgba.a*params.w;
@@ -28,13 +27,11 @@ const FRAG=`#version 300 es
 precision highp float;
 in vec3 tint;
 in float strength;
-in float point;
 out vec4 color;
 void main(){
  vec2 p=2.*gl_PointCoord-1.;float q=dot(p,p);
- float core=exp2(-mix(6.,10.,smoothstep(3.,8.,point))*q);float halo=exp2(-3.8*q);
- float alpha=(.85*core+.15*halo)*(1.-smoothstep(.65,1.,q));
- color=vec4(tint*strength*alpha,1.);
+ float alpha=clamp(strength,0.,1.)*(1.-smoothstep(.28,.64,q));
+ color=vec4(tint*alpha,alpha);
 }`;
 const FULL=`#version 300 es
 out vec2 uv;
@@ -192,7 +189,7 @@ class GLView{
       gl.bindTexture(gl.TEXTURE_2D,t.texture);gl.uniform3f(this.quadTile,x,y,size);
       gl.drawArrays(gl.TRIANGLE_STRIP,0,4);this.vertices+=4;
     }
-    gl.useProgram(this.stars);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);
+    gl.useProgram(this.stars);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     gl.uniform2f(this.params.viewport,w,h);gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);
     for(const [t,x,y,size,r,alpha] of items){
       if(!t.buf||!t.count)continue;
@@ -245,7 +242,7 @@ class CPUView{
   remove(t){t.surface?.close?.()}
   draw(w,h,dpr,items){
     const c=this.ctx;c.setTransform(dpr,0,0,dpr,0,0);c.globalCompositeOperation='source-over';c.globalAlpha=1;
-    c.fillStyle='black';c.fillRect(0,0,w,h);c.globalCompositeOperation='lighter';
+    c.fillStyle='black';c.fillRect(0,0,w,h);
     for(const [t,x,y,s,r,alpha] of items){
       if(!t.count)continue;c.globalAlpha=alpha;
       if(t.raster){c.drawImage(t.raster,x,y,s+.13,s+.13);continue}
@@ -269,7 +266,7 @@ export class StarMap{
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,preserveDrawingBuffer:false});
   this.backend=gl?new GLView(gl):new CPUView(canvas);this.device=gl?'WebGL 2':'Canvas 2D';
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();this.onError('Graphics memory was reclaimed. Reload this view to continue.')});
-  this.worker=new Worker('/web/packets.js?v=1');this.worker.onmessage=e=>this.receive(e.data);
+  this.worker=new Worker('/web/packets.js?v=2');this.worker.onmessage=e=>this.receive(e.data);
   this.worker.onerror=()=>this.onError('The streaming worker could not start. Reload this view to reconnect.');
   this.limit=36*1024*1024;this.lod=0;this.fetched=0;this.groups=new Map();this.ticket=0;
   this.plane=document.createElement('canvas');this.plane.id='motionTiles';canvas.before(this.plane);
@@ -521,10 +518,19 @@ export class StarMap{
     const W=Math.round(w*dpr),H=Math.round(h*dpr);
     if(this.canvas.width!==W||this.canvas.height!==H){this.canvas.width=W;this.canvas.height=H}
     let items=[];this.used=0;
+    const hasFilter=Object.keys(this.filters).length>0;
+    let effRows=this.m.rows;
+    if(hasFilter&&need.length){
+     const visMass=need.reduce((sum,n)=>sum+(this.tiles.get(n.key)?.mass||0),0);
+     if(visMass>0){
+      const tileArea=need.length*(cam.s/(1<<z))**2;
+      effRows=Math.min(this.m.rows,Math.max(1,visMass*(cam.s*cam.s)/Math.max(1,tileArea)));
+     }
+    }
+    const spacing=cam.s/Math.sqrt(Math.max(1,effRows));
+    const sparse=4.8*Math.pow(1+240/(spacing*spacing),-.31);
     for(const n of need){
      const t=this.tiles.get(n.key),s=cam.s/(1<<t.z),x=w*.5+(t.x/(1<<t.z)-cam.x)*cam.s,y=h*.5+(t.y/(1<<t.z)-cam.y)*cam.s;
-     // Sparse portals must resolve real points even at fit-to-window zoom.
-     const sparse=4.8*Math.pow(1+this.m.rows/2400,-.31);
      const r=Math.max(.92,sparse,Math.min(2,s/256*1.12),Math.min(4.8,1.04*(cam.s/4900)**.39));
      this.used+=t.count;items.push([t,x,y,s,r,1]);
     }
