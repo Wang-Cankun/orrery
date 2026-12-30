@@ -29,10 +29,10 @@ def test_spatial_layout_is_not_mirrored(tmp_path: Path, key: str):
     assert umap[0, 0] < umap[1, 0] and umap[0, 1] > umap[2, 1]
 
 
-def test_cache_path_does_not_reuse_bundles_cached_by_0_1_1(tmp_path: Path):
+def test_cache_path_does_not_reuse_bundles_cached_by_0_1_2(tmp_path: Path):
     src = tmp_path / "a.h5ad"
     src.write_bytes(b"x")
     st = src.stat()
-    old = hashlib.sha256(f"{src.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    old = hashlib.sha256(f"{src.resolve()}|{st.st_size}|{st.st_mtime_ns}|v0.1.2".encode()).hexdigest()[:16]
 
     assert orrery.cache_path_for(src, tmp_path).name != f"a-{old}.orrery"

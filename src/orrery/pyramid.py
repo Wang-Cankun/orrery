@@ -192,7 +192,7 @@ class Atlas:
         self.keys = _mem("keys", self.root)
         self.order = _mem("order", self.root)
         self.weights = _mem("weights", self.row_root) if meta.get("weighted") else None
-        self.point_map = bool(meta.get("source")) and self.weights is None and self.n <= LEAF
+        self.point_map = self.weights is None and self.n <= LEAF
 
         self.columns: dict[str, np.ndarray] = {}
         self.layers: dict[str, Any] = {}

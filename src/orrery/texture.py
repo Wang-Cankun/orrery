@@ -11,7 +11,7 @@ from PIL import Image
 
 from . import _kernels as K
 from .facets import Predicate, Sparse
-from .pyramid import PRECACHE, VTX, Atlas, IndexedFilter
+from .pyramid import LEAF, PRECACHE, VTX, Atlas, IndexedFilter
 
 # encoding (u8), edge/4 or bits (u8), count mod 65536 (u16), full mass (u32), payload bytes (u32)
 HEADER = struct.Struct("<BBHII")
@@ -140,7 +140,15 @@ def draw_raw(
     keep: Any = None,
     colors: Any = None,
     spatial_mask: Any = None,
-) -> list[tuple[np.ndarray, int, int]]:
+    *,
+    individual: bool = False,
+) -> list[tuple[np.ndarray, int, int]] | None:
+    if individual:
+        raw = a.tile(z, x, y, by, keep, colors, individual=True)
+        if raw is None:
+            return None
+        return [(np.frombuffer(raw, VTX), 0, 0)]
+
     def _read(level: int, u: int, v: int) -> np.ndarray:
         if isinstance(keep, Predicate) and colors is None:
             bins = keep.tile(by, level, u, v)
@@ -180,7 +188,7 @@ def compose(
     tier: int = 0,
     spatial_mask: Any = None,
     uniform: bool = False,
-    drawn: dict[tuple[int, int, int], list[tuple[np.ndarray, int, int]]] | None = None,
+    drawn: dict[tuple[int, int, int, bool], list[tuple[np.ndarray, int, int]]] | None = None,
 ) -> bytes | None:
     if not uniform and isinstance(keep, Predicate) and by in a.columns and colors is None:
         lo, hi = a.interval(z, x, y)
@@ -207,18 +215,29 @@ def compose(
             return fast
 
     detail = tier == -1
+    use_individual = False
     if detail:
         if (z >= 5 or isinstance(keep, Sparse)) and colors is None and not a.point_map:
             packet = delta(a, by, z, x, y, keep, wide_count=uniform)
             if packet is not None:
                 return packet
+        if a.weights is None:
+            if a.point_map or (isinstance(keep, Sparse) and len(keep.rows) <= LEAF):
+                use_individual = True
+            else:
+                lo, hi = a.interval(z, x, y)
+                if hi - lo <= LEAF:
+                    use_individual = True
         tier = 0
 
-    chunks = drawn.get((z, x, y)) if drawn is not None else None
+    draw_key = (z, x, y, use_individual)
+    chunks = drawn.get(draw_key) if drawn is not None else None
     if chunks is None:
-        chunks = draw_raw(a, by, z, x, y, keep, colors, spatial_mask)
+        chunks = draw_raw(a, by, z, x, y, keep, colors, spatial_mask, individual=use_individual)
+        if chunks is None:
+            return None
         if drawn is not None:
-            drawn[(z, x, y)] = chunks
+            drawn[draw_key] = chunks
 
     count = sum(len(v) for v, _, _ in chunks)
     mass = sum(int(v["mass"].sum()) for v, _, _ in chunks)

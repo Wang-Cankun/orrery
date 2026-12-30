@@ -704,16 +704,28 @@ def expression_overlay(
 
     max_v = float(np.max(values)) if len(values) else 0.0
     min_v = float(np.min(values)) if len(values) else 0.0
-    hi = float(np.percentile(values[values > 0], 99)) if np.any(values > 0) else max(1.0, max_v)
-    if hi <= min_v:
-        hi = max(min_v + 1.0, max_v)
-    layer, scale = continuous_layer(values, (min(0.0, min_v), hi))
+    if gstore.is_scaled:
+        if len(values) > 100:
+            lo = float(np.percentile(values, 1))
+            hi = float(np.percentile(values, 99))
+            if hi <= lo:
+                lo, hi = min_v, max_v
+        else:
+            lo, hi = min_v, max_v
+    else:
+        lo = min(0.0, min_v)
+        hi = float(np.percentile(values[values > 0], 99)) if np.any(values > 0) else max(1.0, max_v)
+        if hi <= lo:
+            hi = max(lo + 1.0, max_v)
+    layer, scale = continuous_layer(values, (lo, hi))
     title = matched_names[0] if len(matched_names) == 1 else f"Gene program ({len(matched_names)} genes)"
     info = {
         **scale,
         "name": title,
         "measured": int(atlas.n),
-        "expressing": int(np.count_nonzero(values > 0)),
+        "expressing": None if gstore.is_scaled else int(np.count_nonzero(values > 0)),
+        "is_scaled": gstore.is_scaled,
+        "source_slot": gstore.source_slot,
         "rows": int(atlas.n),
         "genes": matched_names,
         "normalization": gstore.normalization,
@@ -781,9 +793,11 @@ def markers(
     mean_a_all = np.zeros(n_g, dtype=np.float64)
     var_a_all = np.zeros(n_g, dtype=np.float64)
     cnt_a = np.zeros(n_g, dtype=np.int64)
+    pos_a = np.zeros(n_g, dtype=np.int64)
     mean_b_all = np.zeros(n_g, dtype=np.float64)
     var_b_all = np.zeros(n_g, dtype=np.float64)
     cnt_b = np.zeros(n_g, dtype=np.int64)
+    pos_b = np.zeros(n_g, dtype=np.int64)
 
     indptr = gstore.indptr
     indices = gstore.indices
@@ -808,9 +822,12 @@ def markers(
         v = data[a0:a1].astype(np.float64)
         ma = in_a[r]
         ca = int(np.count_nonzero(ma))
+        total_pos = 0 if (gstore.is_scaled or other_rows is not None) else int(np.count_nonzero(v > 0))
         if ca > 0:
             va = v[ma]
             cnt_a[g] = ca
+            if not gstore.is_scaled:
+                pos_a[g] = int(np.count_nonzero(va > 0))
             mean_a_all[g], var_a_all[g] = _group_moments(va, n_a)
         if other_rows is not None:
             mb = in_b[r]
@@ -818,11 +835,15 @@ def markers(
             if cb > 0:
                 vb = v[mb]
                 cnt_b[g] = cb
+                if not gstore.is_scaled:
+                    pos_b[g] = int(np.count_nonzero(vb > 0))
                 mean_b_all[g], var_b_all[g] = _group_moments(vb, n_b)
         else:
             cb = (a1 - a0) - ca
             if cb > 0:
                 cnt_b[g] = cb
+                if not gstore.is_scaled:
+                    pos_b[g] = total_pos - pos_a[g]
                 if ca == 0:
                     mean_b_all[g], var_b_all[g] = _group_moments(v, n_b)
                 elif cb == n_b:
@@ -878,9 +899,9 @@ def markers(
 
     fdr = _bh_fdr(pvals)
     # Approximate log2 fold change from natural-log scale means: (mean_a - mean_b) / ln(2)
-    log2fc = (mean_a - mean_b) / math.log(2.0)
-    pct_a = cnt_a[idx_t] / n_a
-    pct_b = cnt_b[idx_t] / n_b
+    log2fc = diff / math.log(2.0)
+    pct_a = pos_a[idx_t] / n_a
+    pct_b = pos_b[idx_t] / n_b
 
     def _pack(indices_local: np.ndarray) -> list[dict[str, Any]]:
         out = []
@@ -890,24 +911,25 @@ def markers(
                 {
                     "gene": gstore.display_names[gi],
                     "var_name": gstore.var_names[gi],
-                    "log2fc": float(log2fc[j]),
+                    "log2fc": None if gstore.is_scaled else float(log2fc[j]),
+                    "mean_diff": float(diff[j]),
                     "t_stat": float(t_stat[j]),
                     "pval": float(pvals[j]),
                     "fdr": float(fdr[j]),
-                    "pct_a": float(pct_a[j]),
-                    "pct_b": float(pct_b[j]),
+                    "pct_a": None if gstore.is_scaled else float(pct_a[j]),
+                    "pct_b": None if gstore.is_scaled else float(pct_b[j]),
                     "mean_a": float(mean_a[j]),
                     "mean_b": float(mean_b[j]),
                 }
             )
         return out
 
-    up_mask = np.isfinite(log2fc) & (log2fc > 0)
-    down_mask = np.isfinite(log2fc) & (log2fc < 0)
+    up_mask = np.isfinite(diff) & (diff > 0)
+    down_mask = np.isfinite(diff) & (diff < 0)
     up_idx = np.flatnonzero(up_mask)
-    up_order = up_idx[np.lexsort((-log2fc[up_idx], fdr[up_idx]))]
+    up_order = up_idx[np.lexsort((-diff[up_idx], fdr[up_idx]))]
     down_idx = np.flatnonzero(down_mask)
-    down_order = down_idx[np.lexsort((log2fc[down_idx], fdr[down_idx]))]
+    down_order = down_idx[np.lexsort((diff[down_idx], fdr[down_idx]))]
 
     return {
         "mode": mode,
@@ -919,6 +941,8 @@ def markers(
         "markers": _pack(up_order),
         "downregulated": _pack(down_order),
         "normalization": gstore.normalization,
+        "source_slot": gstore.source_slot,
+        "is_scaled": gstore.is_scaled,
     }
 
 
